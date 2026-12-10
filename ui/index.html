@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TelaShare</title>
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', sans-serif; }
+    body {
+      margin: 0; padding: 20px;
+      background: #1e1f22; color: #f2f3f5;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid #2b2d31; padding-bottom: 12px;
+    }
+    h1 { font-size: 18px; margin: 0; }
+    button {
+      background: #5865f2; color: #fff; border: none;
+      padding: 8px 14px; border-radius: 6px; cursor: pointer; font-weight: 600;
+    }
+    button:hover { background: #4752c4; }
+    button.danger { background: #da373c; }
+    button.secondary { background: #313338; }
+    .controls {
+      display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+      background: #2b2d31; padding: 12px; border-radius: 8px;
+    }
+    select, input {
+      background: #1e1f22; color: #f2f3f5; border: 1px solid #3f4147;
+      padding: 7px 10px; border-radius: 6px;
+    }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 10px; max-height: 300px; overflow-y: auto;
+    }
+    .window-card {
+      background: #2b2d31; border: 2px solid transparent;
+      padding: 12px; border-radius: 8px; cursor: pointer;
+    }
+    .window-card:hover { background: #35373c; }
+    .window-card.selected { border-color: #5865f2; background: #323544; }
+    .window-title { font-weight: 600; font-size: 14px; margin-bottom: 4px; word-break: break-word; }
+    .window-meta { font-size: 12px; color: #b5bac1; }
+    .status-box {
+      background: #2b2d31; padding: 14px; border-radius: 8px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .badge.ok { background: #23a55a; color: #fff; }
+    .badge.hidden { background: #4e5058; color: #dbdee1; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>TelaShare — Captura Isolada Estilo Discord</h1>
+    <button class="secondary" onclick="carregarJanelas()">Atualizar Janelas</button>
+  </header>
+
+  <div class="controls">
+    <label>Resolução:
+      <select id="resolution">
+        <option value="1280x720">720p (HD)</option>
+        <option value="1920x1080" selected>1080p (Full HD)</option>
+      </select>
+    </label>
+    <label>FPS:
+      <select id="fps">
+        <option value="30">30 FPS</option>
+        <option value="60" selected>60 FPS</option>
+      </select>
+    </label>
+    <label>
+      <input type="checkbox" id="muteAudio" /> Mutar áudio da janela
+    </label>
+    <button id="btnStream" onclick="alternarTransmissao()">Iniciar Transmissão</button>
+  </div>
+
+  <div>
+    <div style="margin-bottom: 8px; font-size: 13px; color: #b5bac1;">
+      Selecione a janela para transmitir (apenas o vídeo e o áudio deste programa serão capturados):
+    </div>
+    <div id="windowList" class="grid"></div>
+  </div>
+
+  <div class="status-box">
+    <div>
+      <strong>Janela selecionada:</strong> <span id="selectedLabel">Nenhuma</span><br />
+      <small style="color:#b5bac1;">Teste do cursor inteligente (Z-Order): coloque outra janela na frente e passe o mouse por cima.</small>
+    </div>
+    <span id="cursorBadge" class="badge hidden">Cursor Oculto</span>
+  </div>
+
+  <script>
+    const { invoke } = window.__TAURI__.core;
+    let selectedHwnd = null;
+    let selectedPid = null;
+    let isStreaming = false;
+
+    async function carregarJanelas() {
+      const janelas = await invoke('list_open_windows');
+      const container = document.getElementById('windowList');
+      container.innerHTML = '';
+
+      janelas.forEach(win => {
+        const card = document.createElement('div');
+        card.className = 'window-card' + (win.hwnd === selectedHwnd ? ' selected' : '');
+        card.innerHTML = `
+          <div class="window-title">${win.title}</div>
+          <div class="window-meta">HWND: ${win.hwnd} | PID: ${win.pid}</div>
+        `;
+        card.onclick = () => {
+          selectedHwnd = win.hwnd;
+          selectedPid = win.pid;
+          document.getElementById('selectedLabel').textContent = `${win.title} (PID ${win.pid})`;
+          carregarJanelas();
+        };
+        container.appendChild(card);
+      });
+    }
+
+    async function alternarTransmissao() {
+      if (!selectedHwnd) {
+        alert('Selecione uma janela primeiro.');
+        return;
+      }
+      const btn = document.getElementById('btnStream');
+      if (!isStreaming) {
+        const fps = Number(document.getElementById('fps').value);
+        const res = document.getElementById('resolution').value;
+        await invoke('start_broadcast', { hwnd: selectedHwnd, pid: selectedPid, fps, resolution: res });
+        isStreaming = true;
+        btn.textContent = 'Parar Transmissão';
+        btn.classList.add('danger');
+      } else {
+        await invoke('stop_broadcast');
+        isStreaming = false;
+        btn.textContent = 'Iniciar Transmissão';
+        btn.classList.remove('danger');
+      }
+    }
+
+    // Verifica em tempo real se o mouse está visível na janela alvo (sem oclusão)
+    setInterval(async () => {
+      if (!selectedHwnd) return;
+      const visivel = await invoke('check_cursor_visible', { targetHwnd: selectedHwnd });
+      const badge = document.getElementById('cursorBadge');
+      if (visivel) {
+        badge.textContent = 'Cursor Visível na Transmissão';
+        badge.className = 'badge ok';
+      } else {
+        badge.textContent = 'Cursor Oculto (Janela atrás ou fora)';
+        badge.className = 'badge hidden';
+      }
+    }, 150);
+
+    carregarJanelas();
+  </script>
+</body>
+</html>
